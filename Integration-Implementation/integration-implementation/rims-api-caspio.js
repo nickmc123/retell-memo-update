@@ -189,19 +189,49 @@ async function getCaspioToken() {
 }
 
 /**
+ * Caspio REST API v4 addresses tables by a 6-character table ID, not by name.
+ * Look the ID up once per table name (GET /v4/tables?tableName=) and cache it
+ * for the life of the process.
+ */
+const caspioTableIdCache = {};
+async function getCaspioTableId(tableName) {
+    const key = String(tableName).toLowerCase();
+    if (caspioTableIdCache[key]) {
+        return caspioTableIdCache[key];
+    }
+
+    const token = await getCaspioToken();
+    const response = await axios.get(`${CASPIO_CONFIG.baseUrl}/integrations/rest/v4/tables`, {
+        headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/json'
+        },
+        params: { tableName, pageSize: 1000 }
+    });
+
+    const match = (response.data.data || []).find(t => String(t.name).toLowerCase() === key);
+    if (!match) {
+        throw new Error(`Caspio table not found: ${tableName}`);
+    }
+    caspioTableIdCache[key] = match.tableId;
+    return match.tableId;
+}
+
+/**
  * Query Caspio table
  */
 async function queryCaspioTable(tableName, whereClause = null) {
     const token = await getCaspioToken();
 
-    const url = `${CASPIO_CONFIG.baseUrl}/rest/v2/tables/${tableName}/records`;
     const params = {};
 
     if (whereClause) {
-        params['q.where'] = whereClause;
+        params['where'] = whereClause;
     }
 
     try {
+        const tableId = await getCaspioTableId(tableName);
+        const url = `${CASPIO_CONFIG.baseUrl}/integrations/rest/v4/tables/${tableId}/records`;
         const response = await axios.get(url, {
             headers: {
                 'Authorization': `Bearer ${token}`,
@@ -210,7 +240,7 @@ async function queryCaspioTable(tableName, whereClause = null) {
             params
         });
 
-        return response.data.Result || [];
+        return response.data.data || [];
     } catch (error) {
         console.error(`❌ Caspio query error (${tableName}):`, error.response?.data || error.message);
         throw new Error(`Failed to query ${tableName}`);
@@ -223,9 +253,9 @@ async function queryCaspioTable(tableName, whereClause = null) {
 async function insertCaspioRecord(tableName, data) {
     const token = await getCaspioToken();
 
-    const url = `${CASPIO_CONFIG.baseUrl}/rest/v2/tables/${tableName}/records`;
-
     try {
+        const tableId = await getCaspioTableId(tableName);
+        const url = `${CASPIO_CONFIG.baseUrl}/integrations/rest/v4/tables/${tableId}/records`;
         const response = await axios.post(url, data, {
             headers: {
                 'Authorization': `Bearer ${token}`,

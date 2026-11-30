@@ -49,7 +49,7 @@ class CaspioAPI {
     this.accountId = accountId;
     this.clientId = clientId;
     this.clientSecret = clientSecret;
-    this.baseUrl = `https://${accountId}.caspio.com/rest/v2`;
+    this.baseUrl = `https://${accountId}.caspio.com/integrations/rest/v4`;
     this.accessToken = null;
     this.tokenExpiresAt = 0;
   }
@@ -77,10 +77,29 @@ class CaspioAPI {
     return this.accessToken;
   }
 
+  // Caspio REST API v4 addresses tables by a 6-character table ID, not by name.
+  // Look the ID up once (GET /v4/tables?tableName=) and cache it.
+  async getTableId(tableName) {
+    this.tableIds = this.tableIds || {};
+    const key = String(tableName).toLowerCase();
+    if (this.tableIds[key]) return this.tableIds[key];
+
+    const token = await this.getAccessToken();
+    const response = await axios.get(`${this.baseUrl}/tables`, {
+      headers: { 'Authorization': `Bearer ${token}` },
+      params: { tableName, pageSize: 1000 }
+    });
+    const match = (response.data.data || []).find(t => String(t.name).toLowerCase() === key);
+    if (!match) throw new Error(`Caspio table not found: ${tableName}`);
+    this.tableIds[key] = match.tableId;
+    return match.tableId;
+  }
+
   async createLead(leadData) {
     const token = await this.getAccessToken();
 
-    const url = `${this.baseUrl}/tables/${CASPIO_TABLE_NAME}/records`;
+    const tableId = await this.getTableId(CASPIO_TABLE_NAME);
+    const url = `${this.baseUrl}/tables/${tableId}/records`;
 
     await axios.post(url, leadData, {
       headers: {
@@ -95,15 +114,14 @@ class CaspioAPI {
   async updateLead(leadId, updates) {
     const token = await this.getAccessToken();
 
-    const url = `${this.baseUrl}/tables/${CASPIO_TABLE_NAME}/records`;
+    // v4: conditional updates are PATCH /records/bulk with the WHERE clause in the body
+    const tableId = await this.getTableId(CASPIO_TABLE_NAME);
+    const url = `${this.baseUrl}/tables/${tableId}/records/bulk`;
 
-    await axios.put(url, updates, {
+    await axios.patch(url, { where: `LeadID='${leadId}'`, recordValues: updates }, {
       headers: {
         'Authorization': `Bearer ${token}`,
         'Content-Type': 'application/json'
-      },
-      params: {
-        q: { where: `LeadID='${leadId}'` }
       }
     });
 
